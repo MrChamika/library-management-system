@@ -21,7 +21,31 @@ if (!file_exists($upload_dir)) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     $action = $_POST['action'];
 
-    if ($action === 'add' || $action === 'edit') {
+    // Handle Delete book action
+    if ($action === 'delete') {
+        $book_id = intval($_POST['book_id'] ?? 0);
+        if ($book_id > 0) {
+            try {
+                // Delete cover image first
+                $stmt = $pdo->prepare("SELECT cover_image FROM books WHERE id = :id");
+                $stmt->execute(['id' => $book_id]);
+                $cover = $stmt->fetchColumn();
+                if ($cover && file_exists(__DIR__ . '/' . $cover)) {
+                    unlink(__DIR__ . '/' . $cover);
+                }
+
+                // Delete book record (on delete cascade handles reservations)
+                $stmt = $pdo->prepare("DELETE FROM books WHERE id = :id");
+                $stmt->execute(['id' => $book_id]);
+
+                $success_msg = "Book and its reservation history deleted successfully.";
+            } catch (PDOException $e) {
+                $error_msg = "Failed to delete book: " . htmlspecialchars($e->getMessage());
+            }
+        } else {
+            $error_msg = "Invalid book ID.";
+        }
+    } elseif ($action === 'add' || $action === 'edit') {
         $title = trim($_POST['title'] ?? '');
         $author = trim($_POST['author'] ?? '');
         $isbn = trim($_POST['isbn'] ?? '');
@@ -119,30 +143,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     }
 }
 
-// Handle Delete book action
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete') {
-    $book_id = intval($_POST['book_id'] ?? 0);
-    if ($book_id > 0) {
-        try {
-            // Delete cover image first
-            $stmt = $pdo->prepare("SELECT cover_image FROM books WHERE id = :id");
-            $stmt->execute(['id' => $book_id]);
-            $cover = $stmt->fetchColumn();
-            if ($cover && file_exists(__DIR__ . '/' . $cover)) {
-                unlink(__DIR__ . '/' . $cover);
-            }
-
-            // Delete book record (on delete cascade handles reservations)
-            $stmt = $pdo->prepare("DELETE FROM books WHERE id = :id");
-            $stmt->execute(['id' => $book_id]);
-
-            $success_msg = "Book and its reservation history deleted successfully.";
-        } catch (PDOException $e) {
-            $error_msg = "Failed to delete book: " . htmlspecialchars($e->getMessage());
-        }
-    }
-}
-
 // Fetch all books
 try {
     $stmt = $pdo->query("SELECT * FROM books ORDER BY id DESC");
@@ -231,13 +231,9 @@ require_once 'header.php';
                       <button onclick="triggerEditBook(<?php echo htmlspecialchars(json_encode($book)); ?>)" class="btn btn-sm btn-outline-warning py-1 px-2.5 fw-bold">
                         <i class="fas fa-edit"></i> Edit
                       </button>
-                      <form method="POST" action="books.php" onsubmit="return confirm('Are you sure you want to delete this book? This will cancel all its reservations.');" class="m-0">
-                        <input type="hidden" name="action" value="delete">
-                        <input type="hidden" name="book_id" value="<?php echo $book['id']; ?>">
-                        <button type="submit" class="btn btn-sm btn-outline-danger py-1 px-2.5 fw-bold">
-                          <i class="fas fa-trash-alt"></i> Delete
-                        </button>
-                      </form>
+                      <button type="button" onclick="triggerDeleteBook(<?php echo $book['id']; ?>, '<?php echo htmlspecialchars(addslashes($book['title'])); ?>')" class="btn btn-sm btn-outline-danger py-1 px-2.5 fw-bold">
+                        <i class="fas fa-trash-alt"></i> Delete
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -310,7 +306,41 @@ require_once 'header.php';
   </div>
 </div>
 
+<!-- Delete Confirmation Modal -->
+<div class="modal fade" id="deleteModal" tabindex="-1" aria-labelledby="deleteModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow-lg">
+      <div class="modal-header border-bottom-0">
+        <h5 class="modal-title fw-bold text-danger" id="deleteModalLabel">
+          <i class="fas fa-exclamation-triangle me-2"></i>Delete Book
+        </h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body pt-0">
+        <p class="text-secondary mb-0">Are you sure you want to delete <strong id="deleteBookTitle" class="text-dark"></strong>? This will also remove all its reservation history and cannot be undone.</p>
+      </div>
+      <div class="modal-footer border-top-0">
+        <button type="button" class="btn btn-light border fw-semibold" data-bs-dismiss="modal">Cancel</button>
+        <form method="POST" action="books.php" id="deleteForm">
+          <input type="hidden" name="action" value="delete">
+          <input type="hidden" name="book_id" id="deleteBookId">
+          <button type="submit" class="btn btn-danger fw-bold px-4">
+            <i class="fas fa-trash-alt me-1"></i>Yes, Delete
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
+  function triggerDeleteBook(bookId, bookTitle) {
+    document.getElementById('deleteBookId').value = bookId;
+    document.getElementById('deleteBookTitle').innerText = bookTitle;
+    const deleteModal = new bootstrap.Modal(document.getElementById('deleteModal'));
+    deleteModal.show();
+  }
+
   function triggerEditBook(book) {
     document.getElementById('formCardTitle').innerText = 'Edit Book Details';
     document.getElementById('formCardSub').innerText = 'Modify book information';
